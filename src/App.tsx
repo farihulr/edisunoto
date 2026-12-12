@@ -20,6 +20,7 @@ import { TopNavBar } from './components/TopNavBar';
 import { KasirView } from './components/KasirView';
 import { BarangView } from './components/BarangView';
 import { HistoriView } from './components/HistoriView';
+import { LaporanView } from './components/LaporanView';
 import { PelangganView } from './components/PelangganView';
 import { PegawaiView } from './components/PegawaiView';
 import { ReceiptModal } from './components/ReceiptModal';
@@ -903,7 +904,7 @@ function PosWorkspace() {
     const txQuery = query(
       collection(db, txPath),
       where('ownerId', '==', storeOwnerId),
-      limit(200)
+      limit(2000)
     );
     const unsubTx = onSnapshot(
       txQuery,
@@ -1555,6 +1556,7 @@ function PosWorkspace() {
             pelangganList={pelangganList}
             activeCashier={displayCashierName}
             loadingBarang={loadingBarang}
+            receiptOpen={receiptOpen}
             onOpenBarangTab={() => {
               if (currentRole === 'admin') setActiveTab('barang');
             }}
@@ -1581,6 +1583,19 @@ function PosWorkspace() {
             canVoid={currentRole === 'admin'}
             onPrintReceipt={handlePrintSavedReceipt}
             onVoidTransaksi={handleVoidTransaksi}
+          />
+        )}
+
+        {effectiveTab === 'laporan' && (
+          <LaporanView
+            transaksiList={transaksiList}
+            operatorsList={operatorsList}
+            pegawaiList={pegawaiList}
+            storeName={storeProfile?.store_name || 'KasirKu Mart'}
+            loading={loadingTransaksi}
+            receiptOpen={receiptOpen}
+            onPrintReceipt={handlePrintSavedReceipt}
+            onOpenKasirTab={() => setActiveTab('kasir')}
           />
         )}
 

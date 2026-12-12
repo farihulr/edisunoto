@@ -1,4 +1,4 @@
-export type ActiveTab = 'kasir' | 'barang' | 'histori' | 'pelanggan' | 'pegawai';
+export type ActiveTab = 'kasir' | 'barang' | 'histori' | 'laporan' | 'pelanggan' | 'pegawai';
 
 export interface StoreProfile {
   store_name: string;

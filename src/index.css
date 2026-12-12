@@ -30,7 +30,9 @@
   }
 
   #printable-receipt,
-  #printable-receipt * {
+  #printable-receipt *,
+  #printable-report,
+  #printable-report * {
     visibility: visible;
   }
 
@@ -43,6 +45,17 @@
     background: #ffffff;
     color: #000000;
     box-shadow: none !important;
+    border: none !important;
+  }
+
+  #printable-report {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 16px;
+    background: #ffffff;
+    color: #0f172a;
     border: none !important;
   }
 }

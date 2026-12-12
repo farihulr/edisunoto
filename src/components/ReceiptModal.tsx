@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Printer, X } from 'lucide-react';
 import type { Transaksi, TransaksiItem } from '../types/pos';
 import { formatRupiah, formatTierLabel, formatTimestamp } from '../lib/validation';
@@ -19,6 +20,18 @@ export function ReceiptModal({
   items,
   onClose,
 }: ReceiptModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open || !transaksi) return null;
 
   return (

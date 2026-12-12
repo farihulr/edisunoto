@@ -8,6 +8,8 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  User,
+  X,
 } from 'lucide-react';
 import type { Barang, CartItem, Pelanggan, TierHarga } from '../types/pos';
 import { formatRupiah, formatTierLabel, resolvePriceTier } from '../lib/validation';
@@ -19,6 +21,7 @@ interface KasirViewProps {
   pelangganList: Pelanggan[];
   activeCashier: string;
   loadingBarang: boolean;
+  receiptOpen?: boolean;
   onOpenBarangTab: () => void;
   onCheckout: (payload: {
     cart: CartItem[];
@@ -35,6 +38,7 @@ export function KasirView({
   pelangganList,
   activeCashier,
   loadingBarang,
+  receiptOpen = false,
   onOpenBarangTab,
   onCheckout,
 }: KasirViewProps) {
@@ -50,6 +54,8 @@ export function KasirView({
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [selectedPelangganId, setSelectedPelangganId] = useState<string>('');
+  const [pelangganSearch, setPelangganSearch] = useState<string>('');
+  const [pelangganDropdownOpen, setPelangganDropdownOpen] = useState<boolean>(false);
   const [bayarInput, setBayarInput] = useState<string>('');
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -63,6 +69,8 @@ export function KasirView({
 
   const barcodeRef = useRef<HTMLInputElement>(null);
   const bayarRef = useRef<HTMLInputElement>(null);
+  const pelangganBoxRef = useRef<HTMLDivElement>(null);
+  const prevReceiptOpenRef = useRef<boolean>(receiptOpen);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -80,6 +88,46 @@ export function KasirView({
   useEffect(() => {
     barcodeRef.current?.focus();
   }, []);
+
+  // Refocus barcode input whenever receipt modal closes after a completed transaction
+  useEffect(() => {
+    if (prevReceiptOpenRef.current && !receiptOpen) {
+      window.setTimeout(() => {
+        barcodeRef.current?.focus();
+      }, 40);
+    }
+    prevReceiptOpenRef.current = receiptOpen;
+  }, [receiptOpen]);
+
+  // Close pelanggan dropdown on outside click
+  useEffect(() => {
+    if (!pelangganDropdownOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (pelangganBoxRef.current && !pelangganBoxRef.current.contains(e.target as Node)) {
+        setPelangganDropdownOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleClickOutside);
+    return () => window.removeEventListener('mousedown', handleClickOutside);
+  }, [pelangganDropdownOpen]);
+
+  const selectedPelanggan = useMemo(
+    () => pelangganList.find((p) => p.id_pelanggan === selectedPelangganId) || null,
+    [pelangganList, selectedPelangganId]
+  );
+
+  const filteredPelanggan = useMemo(() => {
+    const q = pelangganSearch.trim().toLowerCase();
+    if (!q) return pelangganList.slice(0, 20);
+    return pelangganList
+      .filter(
+        (p) =>
+          p.nama.toLowerCase().includes(q) ||
+          (p.no_hp || '').toLowerCase().includes(q) ||
+          p.id_pelanggan.toLowerCase().includes(q)
+      )
+      .slice(0, 20);
+  }, [pelangganList, pelangganSearch]);
 
   const totalBelanja = useMemo(
     () => cart.reduce((acc, item) => acc + item.subtotal, 0),
@@ -285,6 +333,8 @@ export function KasirView({
     setSelectedRowId(null);
     setBayarInput('');
     setSelectedPelangganId('');
+    setPelangganSearch('');
+    setPelangganDropdownOpen(false);
     setFeedback(null);
     barcodeRef.current?.focus();
   };
@@ -326,8 +376,10 @@ export function KasirView({
       setSelectedRowId(null);
       setBayarInput('');
       setSelectedPelangganId('');
+      setPelangganSearch('');
+      setPelangganDropdownOpen(false);
       setFeedback({ type: 'success', text: 'Transaksi berhasil disimpan dan stok diperbarui.' });
-      barcodeRef.current?.focus();
+      window.setTimeout(() => barcodeRef.current?.focus(), 30);
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -344,6 +396,7 @@ export function KasirView({
         e.preventDefault();
         setSearchModalOpen(false);
         setModalState(null);
+        setPelangganDropdownOpen(false);
         barcodeRef.current?.focus();
         return;
       }
@@ -353,18 +406,23 @@ export function KasirView({
         return;
       }
 
-      if (searchModalOpen || modalState) {
+      if (searchModalOpen || modalState || receiptOpen) {
         return;
       }
 
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === 'SELECT') {
+      const activeEl = document.activeElement;
+      if (activeEl?.tagName === 'SELECT' || pelangganBoxRef.current?.contains(activeEl)) {
         return;
       }
 
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSearchModalOpen(true);
+        if (activeEl === bayarRef.current) {
+          barcodeRef.current?.focus();
+          barcodeRef.current?.select();
+        } else {
+          setSearchModalOpen(true);
+        }
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         bayarRef.current?.focus();
@@ -640,30 +698,115 @@ export function KasirView({
               </div>
             </div>
 
-            {/* Pelanggan selector */}
-            <div>
-              <label htmlFor="kasir-pelanggan" className="block text-xs font-medium text-slate-600 mb-1.5">
+            {/* Searchable Pelanggan selector */}
+            <div ref={pelangganBoxRef} className="relative">
+              <label htmlFor="kasir-pelanggan-search" className="block text-xs font-medium text-slate-600 mb-1.5">
                 Pelanggan (Opsional untuk Poin)
               </label>
-              <select
-                id="kasir-pelanggan"
-                value={selectedPelangganId}
-                onChange={(e) => setSelectedPelangganId(e.target.value)}
-                className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-teal-700"
-              >
-                <option value="">Umum (Tanpa Member)</option>
-                {pelangganList.map((p) => (
-                  <option key={p.id_pelanggan} value={p.id_pelanggan}>
-                    {p.nama} ({p.poin} poin)
-                  </option>
-                ))}
-              </select>
+
+              {selectedPelanggan ? (
+                <div className="h-10 px-3 bg-teal-50/70 border border-teal-200 rounded-lg flex items-center justify-between gap-2 text-sm">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <User className="w-4 h-4 text-teal-700 shrink-0" />
+                    <span className="font-medium text-slate-900 truncate">
+                      {selectedPelanggan.nama}
+                    </span>
+                    <span className="text-xs font-mono text-teal-700 shrink-0">
+                      ({selectedPelanggan.poin} poin)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPelangganId('');
+                      setPelangganSearch('');
+                      setPelangganDropdownOpen(true);
+                    }}
+                    className="p-1 text-slate-500 hover:text-slate-800 rounded cursor-pointer"
+                    aria-label="Hapus pilihan pelanggan"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="kasir-pelanggan-search"
+                    type="text"
+                    value={pelangganSearch}
+                    onFocus={() => setPelangganDropdownOpen(true)}
+                    onChange={(e) => {
+                      setPelangganSearch(e.target.value);
+                      setPelangganDropdownOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setPelangganDropdownOpen(false);
+                      } else if (e.key === 'Enter' && filteredPelanggan.length > 0) {
+                        e.preventDefault();
+                        const first = filteredPelanggan[0];
+                        setSelectedPelangganId(first.id_pelanggan);
+                        setPelangganSearch('');
+                        setPelangganDropdownOpen(false);
+                      }
+                    }}
+                    placeholder="Cari nama / no. HP pelanggan (Umum)..."
+                    autoComplete="off"
+                    className="w-full h-10 pl-9 pr-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-700"
+                  />
+                </div>
+              )}
+
+              {pelangganDropdownOpen && !selectedPelanggan && (
+                <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 bg-white border border-slate-200 rounded-lg shadow-lg max-h-52 overflow-y-auto divide-y divide-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPelangganId('');
+                      setPelangganSearch('');
+                      setPelangganDropdownOpen(false);
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Umum (Tanpa Member)
+                  </button>
+                  {filteredPelanggan.length === 0 ? (
+                    <div className="px-3 py-2.5 text-xs text-slate-500">
+                      Pelanggan tidak ditemukan.
+                    </div>
+                  ) : (
+                    filteredPelanggan.map((p) => (
+                      <button
+                        key={p.id_pelanggan}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPelangganId(p.id_pelanggan);
+                          setPelangganSearch('');
+                          setPelangganDropdownOpen(false);
+                        }}
+                        className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-900 truncate">{p.nama}</div>
+                          {p.no_hp && (
+                            <div className="text-[11px] font-mono text-slate-500">{p.no_hp}</div>
+                          )}
+                        </div>
+                        <span className="text-xs font-mono text-teal-700 shrink-0">
+                          {p.poin} poin
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Pembayaran */}
             <div className="space-y-2.5">
               <label htmlFor="kasir-bayar" className="block text-xs font-medium text-slate-600">
-                Uang Bayar (Rp)
+                Uang Bayar (Rp) · <span className="text-slate-400">Tekan ↑ untuk ke Barcode</span>
               </label>
               <input
                 ref={bayarRef}
@@ -673,6 +816,13 @@ export function KasirView({
                 value={bayarInput ? formatRupiah(bayarNumber) : ''}
                 onChange={(e) => setBayarInput(e.target.value.replace(/[^0-9]/g, ''))}
                 onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    barcodeRef.current?.focus();
+                    barcodeRef.current?.select();
+                    return;
+                  }
                   if (e.key === 'Enter' && cart.length > 0 && bayarNumber >= totalBelanja && !submitting) {
                     e.preventDefault();
                     void handleProcessCheckout();

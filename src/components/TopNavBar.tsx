@@ -12,6 +12,7 @@ const ALL_NAV_ITEMS: { id: ActiveTab; label: string; adminOnly?: boolean }[] = [
   { id: 'kasir', label: 'Kasir' },
   { id: 'barang', label: 'Barang', adminOnly: true },
   { id: 'histori', label: 'Histori' },
+  { id: 'laporan', label: 'Laporan' },
   { id: 'pelanggan', label: 'Pelanggan' },
   { id: 'pegawai', label: 'Pegawai & Akun', adminOnly: true },
 ];

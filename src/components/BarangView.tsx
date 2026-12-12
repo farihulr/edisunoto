@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   PackagePlus,
   Pencil,
   Plus,
@@ -61,6 +63,48 @@ const EMPTY_FORM: BarangFormState = {
   balance: '0',
 };
 
+const ITEMS_PER_PAGE = 10;
+
+type BarangFieldId =
+  | 'brg-barcode'
+  | 'brg-poin'
+  | 'brg-nama'
+  | 'brg-kategori'
+  | 'brg-satuan'
+  | 'brg-beli'
+  | 'brg-ecer'
+  | 'brg-kulak'
+  | 'brg-min-kulak'
+  | 'brg-karton'
+  | 'brg-min-karton'
+  | 'brg-stok'
+  | 'brg-balance';
+
+const FIELD_NAV_MAP: Record<
+  BarangFieldId,
+  {
+    up?: BarangFieldId;
+    down?: BarangFieldId;
+    left?: BarangFieldId;
+    right?: BarangFieldId;
+  }
+> = {
+  'brg-barcode': { right: 'brg-poin', down: 'brg-beli' },
+  'brg-poin': { left: 'brg-barcode', right: 'brg-nama', down: 'brg-ecer' },
+  'brg-nama': { left: 'brg-poin', right: 'brg-kategori', down: 'brg-karton' },
+  'brg-kategori': { left: 'brg-nama', right: 'brg-satuan', down: 'brg-stok' },
+  'brg-satuan': { left: 'brg-kategori', right: 'brg-beli', down: 'brg-balance' },
+
+  'brg-beli': { up: 'brg-barcode', left: 'brg-satuan', right: 'brg-ecer' },
+  'brg-ecer': { up: 'brg-poin', left: 'brg-beli', right: 'brg-kulak' },
+  'brg-kulak': { up: 'brg-poin', left: 'brg-ecer', right: 'brg-min-kulak' },
+  'brg-min-kulak': { up: 'brg-poin', left: 'brg-kulak', right: 'brg-karton' },
+  'brg-karton': { up: 'brg-nama', left: 'brg-min-kulak', right: 'brg-min-karton' },
+  'brg-min-karton': { up: 'brg-nama', left: 'brg-karton', right: 'brg-stok' },
+  'brg-stok': { up: 'brg-kategori', left: 'brg-min-karton', right: 'brg-balance' },
+  'brg-balance': { up: 'brg-satuan', left: 'brg-stok' },
+};
+
 export function BarangView({
   barangList,
   loading,
@@ -74,8 +118,10 @@ export function BarangView({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [kategoriFilter, setKategoriFilter] = useState<string>('all');
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [busy, setBusy] = useState<boolean>(false);
   const [message, setMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const formRef = useRef<HTMLElement>(null);
 
   const kategoriOptions = useMemo(() => {
     const set = new Set<number>(barangList.map((b) => b.id_kategori));
@@ -95,6 +141,106 @@ export function BarangView({
       );
     });
   }, [barangList, searchQuery, kategoriFilter]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, kategoriFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredBarang.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const paginatedBarang = useMemo(() => {
+    const start = (safePage - 1) * ITEMS_PER_PAGE;
+    return filteredBarang.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredBarang, safePage]);
+
+  const focusField = (targetId: BarangFieldId | undefined) => {
+    if (!targetId) return;
+    let resolvedId: BarangFieldId | undefined = targetId;
+    if (resolvedId === 'brg-barcode' && selectedId) {
+      resolvedId = 'brg-poin';
+    }
+    const el = formRef.current?.querySelector<HTMLInputElement>(`#${resolvedId}`);
+    if (el && !el.disabled) {
+      el.focus();
+      el.select();
+    }
+  };
+
+  const handleFieldKeyDown = (
+    fieldId: BarangFieldId,
+    e: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    const nav = FIELD_NAV_MAP[fieldId];
+    const input = e.currentTarget;
+    const isNumberInput = input.type === 'number';
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      focusField(nav.down);
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      focusField(nav.up);
+      return;
+    }
+
+    if (e.key === 'ArrowRight') {
+      if (isNumberInput) {
+        e.preventDefault();
+        focusField(nav.right);
+        return;
+      }
+      const start = input.selectionStart ?? 0;
+      const end = input.selectionEnd ?? 0;
+      const len = input.value.length;
+      const allSelected = start === 0 && end === len;
+      const atEnd = start === len && end === len;
+      if (allSelected || atEnd) {
+        e.preventDefault();
+        focusField(nav.right);
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowLeft') {
+      if (isNumberInput) {
+        e.preventDefault();
+        focusField(nav.left);
+        return;
+      }
+      const start = input.selectionStart ?? 0;
+      const end = input.selectionEnd ?? 0;
+      const len = input.value.length;
+      const allSelected = start === 0 && end === len;
+      const atStart = start === 0 && end === 0;
+      if (allSelected || atStart) {
+        e.preventDefault();
+        focusField(nav.left);
+      }
+      return;
+    }
+
+    if (e.key === 'Enter' && fieldId === 'brg-barcode') {
+      e.preventDefault();
+      const raw = sanitizeId(form.id_barang);
+      const existing = barangList.find((b) => b.id_barang === raw);
+      if (existing) {
+        handleSelectRow(existing);
+        window.setTimeout(() => focusField('brg-beli'), 20);
+      } else {
+        focusField('brg-nama');
+      }
+    }
+  };
 
   const handleSelectRow = (item: Barang) => {
     setSelectedId(item.id_barang);
@@ -236,14 +382,14 @@ export function BarangView({
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-slate-50 p-5 gap-4 overflow-hidden">
       {/* Input Barang Form Card */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 shrink-0 space-y-4">
+      <section ref={formRef} className="bg-white border border-slate-200 rounded-xl p-5 shrink-0 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
             <h1 className="font-display text-lg font-semibold text-slate-900">
               Input & Manajemen Barang
             </h1>
             <p className="text-xs text-slate-500">
-              Kelola barcode, harga bertingkat (Ecer, Kulak, Karton), persediaan, dan poin barang.
+              Kelola barcode, harga bertingkat (Ecer, Kulak, Karton), persediaan, dan poin · Navigasi keyboard: ↑ ↓ ← → pindah kolom
             </p>
           </div>
           {barangList.length < 30 && !loading && (
@@ -289,6 +435,7 @@ export function BarangView({
               disabled={Boolean(selectedId)}
               value={form.id_barang}
               onChange={(e) => setForm({ ...form, id_barang: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-barcode', e)}
               placeholder="Contoh: 8991002101"
               className="w-full h-9 px-3 bg-white disabled:bg-slate-100 border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700"
             />
@@ -306,6 +453,7 @@ export function BarangView({
                 step="any"
                 value={form.poin}
                 onChange={(e) => setForm({ ...form, poin: e.target.value })}
+                onKeyDown={(e) => handleFieldKeyDown('brg-poin', e)}
                 className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
               />
               <button
@@ -329,6 +477,7 @@ export function BarangView({
               maxLength={MAX_NAMA_BARANG_LEN}
               value={form.nama_barang}
               onChange={(e) => setForm({ ...form, nama_barang: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-nama', e)}
               placeholder="Nama produk lengkap"
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-teal-700"
             />
@@ -344,6 +493,7 @@ export function BarangView({
               min={0}
               value={form.id_kategori}
               onChange={(e) => setForm({ ...form, id_kategori: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-kategori', e)}
               className="w-full h-9 px-2.5 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -358,6 +508,7 @@ export function BarangView({
               maxLength={MAX_SATUAN_LEN}
               value={form.satuan}
               onChange={(e) => setForm({ ...form, satuan: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-satuan', e)}
               placeholder="Pcs"
               className="w-full h-9 px-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-teal-700"
             />
@@ -376,6 +527,7 @@ export function BarangView({
               min={0}
               value={form.harga_beli}
               onChange={(e) => setForm({ ...form, harga_beli: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-beli', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -390,6 +542,7 @@ export function BarangView({
               min={0}
               value={form.harga_jual}
               onChange={(e) => setForm({ ...form, harga_jual: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-ecer', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -404,6 +557,7 @@ export function BarangView({
               min={0}
               value={form.harga_diskon}
               onChange={(e) => setForm({ ...form, harga_diskon: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-kulak', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -418,6 +572,7 @@ export function BarangView({
               min={0}
               value={form.mindiskon}
               onChange={(e) => setForm({ ...form, mindiskon: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-min-kulak', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -432,6 +587,7 @@ export function BarangView({
               min={0}
               value={form.harga_lain}
               onChange={(e) => setForm({ ...form, harga_lain: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-karton', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -446,6 +602,7 @@ export function BarangView({
               min={0}
               value={form.mindiskon2}
               onChange={(e) => setForm({ ...form, mindiskon2: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-min-karton', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -460,6 +617,7 @@ export function BarangView({
               min={0}
               value={form.persediaan}
               onChange={(e) => setForm({ ...form, persediaan: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-stok', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -473,6 +631,7 @@ export function BarangView({
               type="number"
               value={form.balance}
               onChange={(e) => setForm({ ...form, balance: e.target.value })}
+              onKeyDown={(e) => handleFieldKeyDown('brg-balance', e)}
               className="w-full h-9 px-3 bg-white border border-slate-300 rounded-lg font-mono text-sm text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
             />
           </div>
@@ -595,7 +754,7 @@ export function BarangView({
                   </td>
                 </tr>
               ) : (
-                filteredBarang.map((item) => {
+                paginatedBarang.map((item) => {
                   const isSelected = selectedId === item.id_barang;
                   return (
                     <tr
@@ -651,6 +810,77 @@ export function BarangView({
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Pagination Bar (10 items per page) */}
+        <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="text-xs text-slate-600 tabular-nums">
+            {filteredBarang.length === 0
+              ? '0 barang'
+              : `Menampilkan ${(safePage - 1) * ITEMS_PER_PAGE + 1}–${Math.min(
+                  safePage * ITEMS_PER_PAGE,
+                  filteredBarang.length
+                )} dari ${filteredBarang.length} barang`}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 px-2.5 h-8 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:hover:bg-white transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              Sebelumnya
+            </button>
+
+            <div className="flex items-center gap-1">
+              {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                .filter(
+                  (page) =>
+                    page === 1 ||
+                    page === totalPages ||
+                    Math.abs(page - safePage) <= 1
+                )
+                .reduce<(number | 'ellipsis')[]>((acc, page, idx, arr) => {
+                  if (idx > 0 && page - arr[idx - 1] > 1) {
+                    acc.push('ellipsis');
+                  }
+                  acc.push(page);
+                  return acc;
+                }, [])
+                .map((entry, idx) =>
+                  entry === 'ellipsis' ? (
+                    <span key={`el-${idx}`} className="px-1.5 text-xs text-slate-400">
+                      ...
+                    </span>
+                  ) : (
+                    <button
+                      key={entry}
+                      type="button"
+                      onClick={() => setCurrentPage(entry)}
+                      className={`min-w-8 h-8 px-2 rounded-lg text-xs font-mono font-medium transition-colors tabular-nums cursor-pointer ${
+                        entry === safePage
+                          ? 'bg-teal-700 text-white'
+                          : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {entry}
+                    </button>
+                  )
+                )}
+            </div>
+
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 px-2.5 h-8 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:hover:bg-white transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              Berikutnya
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </section>
     </div>
