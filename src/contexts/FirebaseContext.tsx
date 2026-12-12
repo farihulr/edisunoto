@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 
 interface FirebaseContextValue {
@@ -7,6 +13,7 @@ interface FirebaseContextValue {
   authReady: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<User | null>;
+  signInWithEmailPassword: (email: string, password: string) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -48,6 +55,36 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const signInWithEmailPassword = async (email: string, password: string): Promise<User> => {
+    setAuthError(null);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      return cred.user;
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error(
+          'Login Email/Password belum diaktifkan di Firebase Console → Authentication → Sign-in method.'
+        );
+      }
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/invalid-email'
+      ) {
+        throw new Error('Kode toko, username, atau password salah.');
+      }
+      if (code === 'auth/too-many-requests') {
+        throw new Error('Terlalu banyak percobaan login. Tunggu beberapa saat lalu coba lagi.');
+      }
+      throw new Error(err instanceof Error ? err.message : 'Gagal login operator.');
+    }
+  };
+
   const logout = async () => {
     setAuthError(null);
     try {
@@ -65,6 +102,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         authReady,
         authError,
         signInWithGoogle,
+        signInWithEmailPassword,
         logout,
       }}
     >

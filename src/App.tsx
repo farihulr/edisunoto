@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -14,7 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { AppErrorBoundary, FirebaseProvider, useFirebase } from './contexts/FirebaseContext';
-import { db, handleFirestoreError, OperationType } from './lib/firebase';
+import { createOperatorAuthAccount, db, handleFirestoreError, OperationType } from './lib/firebase';
 import { TopNavBar } from './components/TopNavBar';
 import { KasirView } from './components/KasirView';
 import { BarangView } from './components/BarangView';
@@ -23,7 +24,11 @@ import { PelangganView } from './components/PelangganView';
 import { PegawaiView } from './components/PegawaiView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { OperatorLoginScreen } from './components/OperatorLoginScreen';
-import { sanitizeUsername } from './lib/validation';
+import {
+  buildOperatorInternalEmail,
+  sanitizeStoreCode,
+  sanitizeUsername,
+} from './lib/validation';
 import type {
   ActiveOperatorSession,
   ActiveTab,
@@ -31,8 +36,10 @@ import type {
   CartItem,
   Operator,
   OperatorRole,
+  OperatorUidRecord,
   Pegawai,
   Pelanggan,
+  StoreDirectoryEntry,
   StoreProfile,
   Transaksi,
   TransaksiItem,
@@ -621,12 +628,43 @@ async function verifyPasswordOnServer(payload: {
   return { token: json.token, operator: json.operator };
 }
 
+const STORAGE_STORE_CODE_KEY = 'kasirku_store_code';
+const STORAGE_STORE_OWNER_KEY = 'kasirku_store_owner_id';
+
+function getInitialStoreCode(): string {
+  if (typeof window === 'undefined') return '';
+  const fromQuery = new URLSearchParams(window.location.search).get('toko');
+  if (fromQuery) {
+    const clean = sanitizeStoreCode(fromQuery);
+    if (clean) {
+      window.localStorage.setItem(STORAGE_STORE_CODE_KEY, clean);
+      return clean;
+    }
+  }
+  return sanitizeStoreCode(window.localStorage.getItem(STORAGE_STORE_CODE_KEY) || '');
+}
+
+function parseStoreCodeFromInternalEmail(email: string | null | undefined): string {
+  if (!email || !email.endsWith('@operator.kasirku.local')) return '';
+  const atIdx = email.indexOf('@');
+  if (atIdx <= 0) return '';
+  const localPart = email.slice(0, atIdx);
+  const lastDot = localPart.lastIndexOf('.');
+  if (lastDot < 0) return '';
+  return sanitizeStoreCode(localPart.slice(lastDot + 1));
+}
+
 function PosWorkspace() {
-  const { user, authReady, authError, signInWithGoogle, logout } = useFirebase();
+  const { user, authReady, authError, signInWithGoogle, signInWithEmailPassword, logout } =
+    useFirebase();
   const [activeTab, setActiveTab] = useState<ActiveTab>('kasir');
   const [activeCashier, setActiveCashier] = useState<string>('Yuli');
   const [activeSession, setActiveSession] = useState<ActiveOperatorSession | null>(null);
   const [sessionInitializedForUid, setSessionInitializedForUid] = useState<string | null>(null);
+  const [storeOwnerId, setStoreOwnerId] = useState<string | null>(null);
+  const [storeCode, setStoreCode] = useState<string>(() => getInitialStoreCode());
+  const [resolvingSession, setResolvingSession] = useState<boolean>(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
 
   const [storeProfile, setStoreProfile] = useState<StoreProfile | null>(null);
   const [barangList, setBarangList] = useState<Barang[]>([]);
@@ -643,16 +681,106 @@ function PosWorkspace() {
   const [receiptTx, setReceiptTx] = useState<Transaksi | null>(null);
   const [receiptItems, setReceiptItems] = useState<TransaksiItem[]>([]);
 
-  const uid = user?.uid;
+  const isOperatorAuthUser = Boolean(
+    user &&
+      (user.email?.endsWith('@operator.kasirku.local') ||
+        user.providerData.some((p) => p.providerId === 'password'))
+  );
 
-  // Initialize Google Owner session when Google user signs in
+  const ensureStoreCodeForOwner = useCallback(
+    async (ownerUid: string, ownerEmail: string | null, profile: StoreProfile | null): Promise<string> => {
+      if (profile?.store_code) {
+        const cleanExisting = sanitizeStoreCode(profile.store_code);
+        if (cleanExisting) {
+          setStoreCode(cleanExisting);
+          window.localStorage.setItem(STORAGE_STORE_CODE_KEY, cleanExisting);
+          window.localStorage.setItem(STORAGE_STORE_OWNER_KEY, ownerUid);
+          try {
+            const dirSnap = await getDoc(doc(db, 'storeDirectory', cleanExisting));
+            if (!dirSnap.exists()) {
+              await setDoc(doc(db, 'storeDirectory', cleanExisting), {
+                store_code: cleanExisting,
+                store_name: profile.store_name || 'KasirKu Mart',
+                ownerId: ownerUid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } catch {
+            // Ignore directory sync error if already claimed
+          }
+          return cleanExisting;
+        }
+      }
+
+      const rawBase = sanitizeStoreCode((ownerEmail?.split('@')[0] || 'toko').replace(/[^a-z0-9_-]/gi, ''));
+      const base = rawBase.length >= 3 ? rawBase.slice(0, 30) : `toko-${ownerUid.slice(0, 4).toLowerCase()}`;
+      let chosen = base;
+      try {
+        const existingDir = await getDoc(doc(db, 'storeDirectory', base));
+        if (existingDir.exists() && (existingDir.data() as StoreDirectoryEntry).ownerId !== ownerUid) {
+          chosen = `${base.slice(0, 30)}-${ownerUid.slice(0, 4).toLowerCase()}`;
+        }
+        await setDoc(doc(db, 'storeDirectory', chosen), {
+          store_code: chosen,
+          store_name: profile?.store_name || 'KasirKu Mart',
+          ownerId: ownerUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        chosen = `${base.slice(0, 28)}-${ownerUid.slice(0, 6).toLowerCase()}`;
+        await setDoc(doc(db, 'storeDirectory', chosen), {
+          store_code: chosen,
+          store_name: profile?.store_name || 'KasirKu Mart',
+          ownerId: ownerUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (profile) {
+        await updateDoc(doc(db, 'stores', ownerUid), {
+          store_code: chosen,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'stores', ownerUid), {
+          store_name: 'KasirKu Mart',
+          store_address: '',
+          store_code: chosen,
+          ownerId: ownerUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      setStoreCode(chosen);
+      window.localStorage.setItem(STORAGE_STORE_CODE_KEY, chosen);
+      window.localStorage.setItem(STORAGE_STORE_OWNER_KEY, ownerUid);
+      return chosen;
+    },
+    []
+  );
+
+  // Restore session on auth state change (supports both Google Owner and direct Password Operator)
   useEffect(() => {
+    if (!authReady) return;
     if (!user) {
       setActiveSession(null);
+      setStoreOwnerId(null);
       setSessionInitializedForUid(null);
+      setResolvingSession(false);
       return;
     }
-    if (sessionInitializedForUid !== user.uid) {
+
+    if (sessionInitializedForUid === user.uid) {
+      return;
+    }
+
+    if (!isOperatorAuthUser) {
+      setStoreOwnerId(user.uid);
+      window.localStorage.setItem(STORAGE_STORE_OWNER_KEY, user.uid);
       setActiveSession({
         username: user.email || 'pemilik',
         nama: user.displayName || 'Pemilik',
@@ -660,13 +788,90 @@ function PosWorkspace() {
         source: 'google',
       });
       setSessionInitializedForUid(user.uid);
+      setSessionError(null);
+      return;
     }
-  }, [user, sessionInitializedForUid]);
+
+    let cancelled = false;
+    setResolvingSession(true);
+    setSessionError(null);
+
+    void (async () => {
+      try {
+        const parsedCode = parseStoreCodeFromInternalEmail(user.email);
+        const savedCode = sanitizeStoreCode(
+          parsedCode || window.localStorage.getItem(STORAGE_STORE_CODE_KEY) || ''
+        );
+        let resolvedOwnerId = window.localStorage.getItem(STORAGE_STORE_OWNER_KEY) || '';
+
+        if (savedCode) {
+          const dirSnap = await getDoc(doc(db, 'storeDirectory', savedCode));
+          if (dirSnap.exists()) {
+            resolvedOwnerId = (dirSnap.data() as StoreDirectoryEntry).ownerId;
+          }
+        }
+
+        if (!resolvedOwnerId) {
+          throw new Error('Kode Toko tidak ditemukan. Silakan masuk kembali.');
+        }
+
+        const opUidSnap = await getDoc(doc(db, 'stores', resolvedOwnerId, 'operatorUids', user.uid));
+        if (!opUidSnap.exists()) {
+          throw new Error('Akun operator tidak ditemukan di toko ini.');
+        }
+
+        const opRec = opUidSnap.data() as OperatorUidRecord;
+        if (!opRec.aktif) {
+          throw new Error('Akun ini sedang dinonaktifkan oleh Admin.');
+        }
+
+        if (cancelled) return;
+        if (savedCode) {
+          setStoreCode(savedCode);
+          window.localStorage.setItem(STORAGE_STORE_CODE_KEY, savedCode);
+        }
+        window.localStorage.setItem(STORAGE_STORE_OWNER_KEY, resolvedOwnerId);
+        setStoreOwnerId(resolvedOwnerId);
+        setActiveSession({
+          username: opRec.username,
+          nama: opRec.nama,
+          role: opRec.role,
+          source: 'password',
+        });
+        setActiveCashier(opRec.nama);
+        setSessionInitializedForUid(user.uid);
+      } catch (err) {
+        if (cancelled) return;
+        setSessionError(err instanceof Error ? err.message : 'Sesi operator tidak valid.');
+        await logout();
+      } finally {
+        if (!cancelled) setResolvingSession(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, isOperatorAuthUser, sessionInitializedForUid, logout]);
+
+  // Auto-ensure store_code once Google Owner is connected
+  useEffect(() => {
+    if (!authReady || !user || isOperatorAuthUser || !storeOwnerId) return;
+    if (storeProfile && storeProfile.store_code) {
+      const clean = sanitizeStoreCode(storeProfile.store_code);
+      if (clean) {
+        setStoreCode(clean);
+        window.localStorage.setItem(STORAGE_STORE_CODE_KEY, clean);
+      }
+      return;
+    }
+    void ensureStoreCodeForOwner(user.uid, user.email, storeProfile);
+  }, [authReady, user, isOperatorAuthUser, storeOwnerId, storeProfile, ensureStoreCodeForOwner]);
 
   useEffect(() => {
-    if (!authReady || !uid) return;
+    if (!authReady || !user || !storeOwnerId || !activeSession) return;
 
-    const storeRef = doc(db, 'stores', uid);
+    const storeRef = doc(db, 'stores', storeOwnerId);
     const unsubStore = onSnapshot(
       storeRef,
       (snap) => {
@@ -674,11 +879,15 @@ function PosWorkspace() {
           setStoreProfile(snap.data() as StoreProfile);
         }
       },
-      (error) => handleFirestoreError(error, OperationType.GET, `stores/${uid}`)
+      (error) => handleFirestoreError(error, OperationType.GET, `stores/${storeOwnerId}`)
     );
 
-    const barangPath = `stores/${uid}/barang`;
-    const barangQuery = query(collection(db, barangPath), where('ownerId', '==', uid), limit(500));
+    const barangPath = `stores/${storeOwnerId}/barang`;
+    const barangQuery = query(
+      collection(db, barangPath),
+      where('ownerId', '==', storeOwnerId),
+      limit(500)
+    );
     const unsubBarang = onSnapshot(
       barangQuery,
       (snap) => {
@@ -690,8 +899,12 @@ function PosWorkspace() {
       (error) => handleFirestoreError(error, OperationType.LIST, barangPath)
     );
 
-    const txPath = `stores/${uid}/transaksi`;
-    const txQuery = query(collection(db, txPath), where('ownerId', '==', uid), limit(200));
+    const txPath = `stores/${storeOwnerId}/transaksi`;
+    const txQuery = query(
+      collection(db, txPath),
+      where('ownerId', '==', storeOwnerId),
+      limit(200)
+    );
     const unsubTx = onSnapshot(
       txQuery,
       (snap) => {
@@ -703,8 +916,12 @@ function PosWorkspace() {
       (error) => handleFirestoreError(error, OperationType.LIST, txPath)
     );
 
-    const plgPath = `stores/${uid}/pelanggan`;
-    const plgQuery = query(collection(db, plgPath), where('ownerId', '==', uid), limit(200));
+    const plgPath = `stores/${storeOwnerId}/pelanggan`;
+    const plgQuery = query(
+      collection(db, plgPath),
+      where('ownerId', '==', storeOwnerId),
+      limit(200)
+    );
     const unsubPlg = onSnapshot(
       plgQuery,
       (snap) => {
@@ -716,29 +933,43 @@ function PosWorkspace() {
       (error) => handleFirestoreError(error, OperationType.LIST, plgPath)
     );
 
-    const pgwPath = `stores/${uid}/pegawai`;
-    const pgwQuery = query(collection(db, pgwPath), where('ownerId', '==', uid), limit(50));
-    const unsubPgw = onSnapshot(
-      pgwQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as Pegawai);
-        list.sort((a, b) => a.nama.localeCompare(b.nama));
-        setPegawaiList(list);
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, pgwPath)
-    );
+    const isAdminSession = activeSession.role === 'admin' || !isOperatorAuthUser;
+    let unsubPgw: () => void = () => {};
+    let unsubOp: () => void = () => {};
 
-    const opPath = `stores/${uid}/operators`;
-    const opQuery = query(collection(db, opPath), where('ownerId', '==', uid), limit(100));
-    const unsubOp = onSnapshot(
-      opQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as Operator);
-        list.sort((a, b) => a.username.localeCompare(b.username));
-        setOperatorsList(list);
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, opPath)
-    );
+    if (isAdminSession) {
+      const pgwPath = `stores/${storeOwnerId}/pegawai`;
+      const pgwQuery = query(
+        collection(db, pgwPath),
+        where('ownerId', '==', storeOwnerId),
+        limit(50)
+      );
+      unsubPgw = onSnapshot(
+        pgwQuery,
+        (snap) => {
+          const list = snap.docs.map((d) => d.data() as Pegawai);
+          list.sort((a, b) => a.nama.localeCompare(b.nama));
+          setPegawaiList(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, pgwPath)
+      );
+
+      const opPath = `stores/${storeOwnerId}/operators`;
+      const opQuery = query(
+        collection(db, opPath),
+        where('ownerId', '==', storeOwnerId),
+        limit(100)
+      );
+      unsubOp = onSnapshot(
+        opQuery,
+        (snap) => {
+          const list = snap.docs.map((d) => d.data() as Operator);
+          list.sort((a, b) => a.username.localeCompare(b.username));
+          setOperatorsList(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, opPath)
+      );
+    }
 
     return () => {
       unsubStore();
@@ -748,9 +979,9 @@ function PosWorkspace() {
       unsubPgw();
       unsubOp();
     };
-  }, [authReady, uid]);
+  }, [authReady, user, storeOwnerId, activeSession, isOperatorAuthUser]);
 
-  if (!authReady) {
+  if (!authReady || resolvingSession) {
     return (
       <div className="h-screen w-screen bg-slate-50 flex items-center justify-center">
         <div className="text-sm font-medium text-slate-600">Menyiapkan aplikasi kasir...</div>
@@ -758,36 +989,85 @@ function PosWorkspace() {
     );
   }
 
-  const handleOperatorLogin = async (usernameRaw: string, password: string) => {
-    const clean = sanitizeUsername(usernameRaw);
-    const op = operatorsList.find((o) => o.username === clean);
-    if (!op) {
-      throw new Error('Username tidak ditemukan.');
+  const handleOperatorLogin = async (
+    storeCodeInput: string,
+    usernameRaw: string,
+    password: string
+  ) => {
+    setSessionError(null);
+    const cleanCode = sanitizeStoreCode(storeCodeInput);
+    const cleanUser = sanitizeUsername(usernameRaw);
+
+    // If Google Owner is currently connected on this device and the operator is a legacy account without authUid
+    if (user && !isOperatorAuthUser && cleanCode === storeCode) {
+      const legacyOp = operatorsList.find((o) => o.username === cleanUser);
+      if (legacyOp && !legacyOp.authUid) {
+        if (!legacyOp.aktif) {
+          throw new Error('Akun ini sedang dinonaktifkan oleh Admin.');
+        }
+        const verified = await verifyPasswordOnServer({
+          username: legacyOp.username,
+          password,
+          passwordHash: legacyOp.passwordHash,
+          role: legacyOp.role,
+          nama: legacyOp.nama,
+        });
+        setActiveSession({
+          username: verified.operator.username,
+          nama: verified.operator.nama,
+          role: verified.operator.role,
+          source: 'password',
+          token: verified.token,
+        });
+        setActiveCashier(verified.operator.nama);
+        setActiveTab('kasir');
+        return;
+      }
     }
-    if (!op.aktif) {
+
+    const internalEmail = buildOperatorInternalEmail(cleanUser, cleanCode);
+    const authedOp = await signInWithEmailPassword(internalEmail, password);
+
+    const dirSnap = await getDoc(doc(db, 'storeDirectory', cleanCode));
+    if (!dirSnap.exists()) {
+      await logout();
+      throw new Error('Kode Toko tidak ditemukan.');
+    }
+    const resolvedOwnerId = (dirSnap.data() as StoreDirectoryEntry).ownerId;
+
+    const opUidSnap = await getDoc(doc(db, 'stores', resolvedOwnerId, 'operatorUids', authedOp.uid));
+    if (!opUidSnap.exists()) {
+      await logout();
+      throw new Error('Akun operator tidak terdaftar di toko ini.');
+    }
+
+    const opRec = opUidSnap.data() as OperatorUidRecord;
+    if (!opRec.aktif) {
+      await logout();
       throw new Error('Akun ini sedang dinonaktifkan oleh Admin.');
     }
-    const verified = await verifyPasswordOnServer({
-      username: op.username,
-      password,
-      passwordHash: op.passwordHash,
-      role: op.role,
-      nama: op.nama,
-    });
+
+    window.localStorage.setItem(STORAGE_STORE_CODE_KEY, cleanCode);
+    window.localStorage.setItem(STORAGE_STORE_OWNER_KEY, resolvedOwnerId);
+    setStoreCode(cleanCode);
+    setStoreOwnerId(resolvedOwnerId);
     setActiveSession({
-      username: verified.operator.username,
-      nama: verified.operator.nama,
-      role: verified.operator.role,
+      username: opRec.username,
+      nama: opRec.nama,
+      role: opRec.role,
       source: 'password',
-      token: verified.token,
     });
-    setActiveCashier(verified.operator.nama);
+    setSessionInitializedForUid(authedOp.uid);
+    setActiveCashier(opRec.nama);
     setActiveTab('kasir');
   };
 
   const handleGoogleReauth = async () => {
+    setSessionError(null);
     const authedUser = await signInWithGoogle();
     if (authedUser) {
+      window.localStorage.setItem(STORAGE_STORE_OWNER_KEY, authedUser.uid);
+      setStoreOwnerId(authedUser.uid);
       setActiveSession({
         username: authedUser.email || 'pemilik',
         nama: authedUser.displayName || 'Pemilik',
@@ -799,12 +1079,12 @@ function PosWorkspace() {
     }
   };
 
-  if (!user || !activeSession) {
+  if (!user || !activeSession || !storeOwnerId) {
     return (
       <OperatorLoginScreen
-        googleUser={user}
-        operatorsCount={operatorsList.length}
-        authError={authError}
+        googleUser={user && !isOperatorAuthUser ? user : null}
+        initialStoreCode={storeCode}
+        authError={sessionError || authError}
         onLoginOperator={handleOperatorLogin}
         onSignInGoogle={handleGoogleReauth}
         onDisconnectGoogle={logout}
@@ -824,11 +1104,11 @@ function PosWorkspace() {
 
   // Barang Handlers
   const handleAddBarang = async (data: Omit<Barang, 'ownerId' | 'createdAt' | 'updatedAt'>) => {
-    const path = `stores/${user.uid}/barang/${data.id_barang}`;
+    const path = `stores/${storeOwnerId}/barang/${data.id_barang}`;
     try {
       await setDoc(doc(db, path), {
         ...data,
-        ownerId: user.uid,
+        ownerId: storeOwnerId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -838,7 +1118,7 @@ function PosWorkspace() {
   };
 
   const handleUpdateBarang = async (data: Omit<Barang, 'ownerId' | 'createdAt' | 'updatedAt'>) => {
-    const path = `stores/${user.uid}/barang/${data.id_barang}`;
+    const path = `stores/${storeOwnerId}/barang/${data.id_barang}`;
     try {
       await updateDoc(doc(db, path), {
         nama_barang: data.nama_barang,
@@ -861,7 +1141,7 @@ function PosWorkspace() {
   };
 
   const handleUpdatePoin = async (idBarang: string, poin: number) => {
-    const path = `stores/${user.uid}/barang/${idBarang}`;
+    const path = `stores/${storeOwnerId}/barang/${idBarang}`;
     try {
       await updateDoc(doc(db, path), {
         poin,
@@ -873,7 +1153,7 @@ function PosWorkspace() {
   };
 
   const handleDeleteBarang = async (idBarang: string) => {
-    const path = `stores/${user.uid}/barang/${idBarang}`;
+    const path = `stores/${storeOwnerId}/barang/${idBarang}`;
     try {
       await deleteDoc(doc(db, path));
     } catch (err) {
@@ -882,7 +1162,7 @@ function PosWorkspace() {
   };
 
   const handleSeedSampleBarang = async () => {
-    const path = `stores/${user.uid}/barang`;
+    const path = `stores/${storeOwnerId}/barang`;
     const existingIds = new Set(barangList.map((b) => b.id_barang));
     const missingItems = SAMPLE_BARANG.filter((item) => !existingIds.has(item.id_barang));
     if (missingItems.length === 0) return;
@@ -891,7 +1171,7 @@ function PosWorkspace() {
       for (const item of missingItems) {
         batch.set(doc(db, path, item.id_barang), {
           ...item,
-          ownerId: user.uid,
+          ownerId: storeOwnerId,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -919,7 +1199,7 @@ function PosWorkspace() {
     pelanggan: Pelanggan | null;
   }) => {
     const txId = `TRX-${Date.now()}`;
-    const txPath = `stores/${user.uid}/transaksi/${txId}`;
+    const txPath = `stores/${storeOwnerId}/transaksi/${txId}`;
     const totalItemQty = cart.reduce((sum, c) => sum + c.qty, 0);
     const cashierForReceipt = activeSession.source === 'password' ? activeSession.nama : activeCashier;
 
@@ -934,7 +1214,7 @@ function PosWorkspace() {
         jumlah_item: totalItemQty,
         kasir_nama: cashierForReceipt,
         status: 'completed',
-        ownerId: user.uid,
+        ownerId: storeOwnerId,
         createdAt: serverTimestamp(),
       };
       if (pelanggan) {
@@ -957,7 +1237,7 @@ function PosWorkspace() {
           tier_harga: c.tier_harga,
           subtotal: c.subtotal,
           poin: c.barang.poin || 0,
-          ownerId: user.uid,
+          ownerId: storeOwnerId,
         };
         lineItemsForReceipt.push(itemData);
         batch.set(itemDocRef, {
@@ -967,7 +1247,7 @@ function PosWorkspace() {
 
         const nextPersediaan = Math.max(0, c.barang.persediaan - c.qty);
         const nextBalance = c.barang.balance - c.qty;
-        batch.update(doc(db, `stores/${user.uid}/barang`, c.barang.id_barang), {
+        batch.update(doc(db, `stores/${storeOwnerId}/barang`, c.barang.id_barang), {
           persediaan: nextPersediaan,
           balance: nextBalance,
           updatedAt: serverTimestamp(),
@@ -975,7 +1255,7 @@ function PosWorkspace() {
       });
 
       if (pelanggan && totalPoin > 0) {
-        batch.update(doc(db, `stores/${user.uid}/pelanggan`, pelanggan.id_pelanggan), {
+        batch.update(doc(db, `stores/${storeOwnerId}/pelanggan`, pelanggan.id_pelanggan), {
           poin: pelanggan.poin + totalPoin,
           updatedAt: serverTimestamp(),
         });
@@ -994,7 +1274,7 @@ function PosWorkspace() {
         pelanggan_id: pelanggan?.id_pelanggan,
         pelanggan_nama: pelanggan?.nama,
         status: 'completed',
-        ownerId: user.uid,
+        ownerId: storeOwnerId,
         createdAt: new Date(),
       });
       setReceiptItems(lineItemsForReceipt);
@@ -1005,10 +1285,10 @@ function PosWorkspace() {
   };
 
   const handlePrintSavedReceipt = async (tx: Transaksi) => {
-    const itemsPath = `stores/${user.uid}/transaksi/${tx.id_transaksi}/items`;
+    const itemsPath = `stores/${storeOwnerId}/transaksi/${tx.id_transaksi}/items`;
     try {
       const snap = await getDocs(
-        query(collection(db, itemsPath), where('ownerId', '==', user.uid), limit(100))
+        query(collection(db, itemsPath), where('ownerId', '==', storeOwnerId), limit(100))
       );
       const items = snap.docs.map((d) => d.data() as TransaksiItem);
       setReceiptTx(tx);
@@ -1020,7 +1300,7 @@ function PosWorkspace() {
   };
 
   const handleVoidTransaksi = async (txId: string) => {
-    const txPath = `stores/${user.uid}/transaksi/${txId}`;
+    const txPath = `stores/${storeOwnerId}/transaksi/${txId}`;
     try {
       await updateDoc(doc(db, txPath), { status: 'voided' });
     } catch (err) {
@@ -1030,11 +1310,11 @@ function PosWorkspace() {
 
   // Pelanggan Handlers
   const handleAddPelanggan = async (data: Omit<Pelanggan, 'ownerId' | 'createdAt' | 'updatedAt'>) => {
-    const path = `stores/${user.uid}/pelanggan/${data.id_pelanggan}`;
+    const path = `stores/${storeOwnerId}/pelanggan/${data.id_pelanggan}`;
     try {
       await setDoc(doc(db, path), {
         ...data,
-        ownerId: user.uid,
+        ownerId: storeOwnerId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1044,7 +1324,7 @@ function PosWorkspace() {
   };
 
   const handleUpdatePelanggan = async (data: Omit<Pelanggan, 'ownerId' | 'createdAt' | 'updatedAt'>) => {
-    const path = `stores/${user.uid}/pelanggan/${data.id_pelanggan}`;
+    const path = `stores/${storeOwnerId}/pelanggan/${data.id_pelanggan}`;
     try {
       await updateDoc(doc(db, path), {
         nama: data.nama,
@@ -1058,7 +1338,7 @@ function PosWorkspace() {
   };
 
   const handleDeletePelanggan = async (id: string) => {
-    const path = `stores/${user.uid}/pelanggan/${id}`;
+    const path = `stores/${storeOwnerId}/pelanggan/${id}`;
     try {
       await deleteDoc(doc(db, path));
     } catch (err) {
@@ -1068,11 +1348,11 @@ function PosWorkspace() {
 
   // Pegawai, Operators & Store Profile Handlers
   const handleAddPegawai = async (data: Omit<Pegawai, 'ownerId' | 'createdAt' | 'updatedAt'>) => {
-    const path = `stores/${user.uid}/pegawai/${data.id_pegawai}`;
+    const path = `stores/${storeOwnerId}/pegawai/${data.id_pegawai}`;
     try {
       await setDoc(doc(db, path), {
         ...data,
-        ownerId: user.uid,
+        ownerId: storeOwnerId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1082,7 +1362,7 @@ function PosWorkspace() {
   };
 
   const handleDeletePegawai = async (id: string) => {
-    const path = `stores/${user.uid}/pegawai/${id}`;
+    const path = `stores/${storeOwnerId}/pegawai/${id}`;
     try {
       await deleteDoc(doc(db, path));
     } catch (err) {
@@ -1097,21 +1377,42 @@ function PosWorkspace() {
     role: OperatorRole;
     aktif: boolean;
   }) => {
+    const activeCode =
+      storeCode ||
+      (await ensureStoreCodeForOwner(storeOwnerId, user.email, storeProfile));
+    const internalEmail = buildOperatorInternalEmail(data.username, activeCode);
+    const authUid = await createOperatorAuthAccount(internalEmail, data.password);
     const passwordHash = await hashPasswordOnServer(data.password);
-    const path = `stores/${user.uid}/operators/${data.username}`;
+    const opPath = `stores/${storeOwnerId}/operators/${data.username}`;
+    const uidPath = `stores/${storeOwnerId}/operatorUids/${authUid}`;
+
     try {
-      await setDoc(doc(db, path), {
+      const batch = writeBatch(db);
+      batch.set(doc(db, opPath), {
         username: data.username,
         nama: data.nama,
         role: data.role,
         passwordHash,
+        authUid,
+        internalEmail,
         aktif: data.aktif,
-        ownerId: user.uid,
+        ownerId: storeOwnerId,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      batch.set(doc(db, uidPath), {
+        opUid: authUid,
+        username: data.username,
+        nama: data.nama,
+        role: data.role,
+        aktif: data.aktif,
+        ownerId: storeOwnerId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      handleFirestoreError(err, OperationType.CREATE, opPath);
     }
   };
 
@@ -1122,35 +1423,89 @@ function PosWorkspace() {
     role: OperatorRole;
     aktif: boolean;
     existingPasswordHash: string;
+    existingAuthUid?: string;
+    existingInternalEmail?: string;
   }) => {
+    const activeCode =
+      storeCode ||
+      (!isOperatorAuthUser
+        ? await ensureStoreCodeForOwner(storeOwnerId, user.email, storeProfile)
+        : '');
+    let nextAuthUid = data.existingAuthUid;
+    let nextInternalEmail = data.existingInternalEmail;
+
+    // Activate direct login for legacy operators when password is provided
+    if (!nextAuthUid && data.password && activeCode) {
+      nextInternalEmail = buildOperatorInternalEmail(data.username, activeCode);
+      nextAuthUid = await createOperatorAuthAccount(nextInternalEmail, data.password);
+    }
+
     const passwordHash = data.password
       ? await hashPasswordOnServer(data.password)
       : data.existingPasswordHash;
-    const path = `stores/${user.uid}/operators/${data.username}`;
+    const opPath = `stores/${storeOwnerId}/operators/${data.username}`;
+
     try {
-      await updateDoc(doc(db, path), {
+      const batch = writeBatch(db);
+      const opUpdates: Record<string, unknown> = {
         nama: data.nama,
         role: data.role,
         passwordHash,
         aktif: data.aktif,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (nextAuthUid && !data.existingAuthUid) {
+        opUpdates.authUid = nextAuthUid;
+        opUpdates.internalEmail = nextInternalEmail;
+      }
+      batch.update(doc(db, opPath), opUpdates);
+
+      if (nextAuthUid) {
+        const uidPath = `stores/${storeOwnerId}/operatorUids/${nextAuthUid}`;
+        if (data.existingAuthUid) {
+          batch.update(doc(db, uidPath), {
+            username: data.username,
+            nama: data.nama,
+            role: data.role,
+            aktif: data.aktif,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(doc(db, uidPath), {
+            opUid: nextAuthUid,
+            username: data.username,
+            nama: data.nama,
+            role: data.role,
+            aktif: data.aktif,
+            ownerId: storeOwnerId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      handleFirestoreError(err, OperationType.UPDATE, opPath);
     }
   };
 
-  const handleDeleteOperator = async (username: string) => {
-    const path = `stores/${user.uid}/operators/${username}`;
+  const handleDeleteOperator = async (username: string, authUid?: string) => {
+    const path = `stores/${storeOwnerId}/operators/${username}`;
     try {
-      await deleteDoc(doc(db, path));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, path));
+      if (authUid) {
+        batch.delete(doc(db, `stores/${storeOwnerId}/operatorUids/${authUid}`));
+      }
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   };
 
   const handleSaveStoreProfile = async (data: { store_name: string; store_address: string }) => {
-    const path = `stores/${user.uid}`;
+    const path = `stores/${storeOwnerId}`;
     try {
       if (storeProfile) {
         await updateDoc(doc(db, path), {
@@ -1162,8 +1517,14 @@ function PosWorkspace() {
         await setDoc(doc(db, path), {
           store_name: data.store_name,
           store_address: data.store_address,
-          ownerId: user.uid,
+          ownerId: storeOwnerId,
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (storeCode && !isOperatorAuthUser) {
+        await updateDoc(doc(db, 'storeDirectory', storeCode), {
+          store_name: data.store_name,
           updatedAt: serverTimestamp(),
         });
       }
@@ -1178,7 +1539,13 @@ function PosWorkspace() {
         activeTab={effectiveTab}
         role={currentRole}
         onTabChange={setActiveTab}
-        onSwitchAccount={() => setActiveSession(null)}
+        onSwitchAccount={() => {
+          if (isOperatorAuthUser) {
+            void logout();
+          } else {
+            setActiveSession(null);
+          }
+        }}
       />
 
       <main className="flex-1 flex flex-col min-h-0">
@@ -1233,6 +1600,7 @@ function PosWorkspace() {
             operatorsList={operatorsList}
             activeCashier={activeCashier}
             storeProfile={storeProfile}
+            storeCode={storeCode}
             isGoogleOwner={activeSession.source === 'google'}
             onSelectActiveCashier={setActiveCashier}
             onAddPegawai={handleAddPegawai}

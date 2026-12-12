@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Copy,
   Eye,
   EyeOff,
   Pencil,
@@ -33,6 +34,7 @@ interface PegawaiViewProps {
   operatorsList: Operator[];
   activeCashier: string;
   storeProfile: StoreProfile | null;
+  storeCode: string;
   isGoogleOwner: boolean;
   onSelectActiveCashier: (nama: string) => void;
   onAddPegawai: (data: Omit<Pegawai, 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -52,8 +54,10 @@ interface PegawaiViewProps {
     role: OperatorRole;
     aktif: boolean;
     existingPasswordHash: string;
+    existingAuthUid?: string;
+    existingInternalEmail?: string;
   }) => Promise<void>;
-  onDeleteOperator: (username: string) => Promise<void>;
+  onDeleteOperator: (username: string, authUid?: string) => Promise<void>;
 }
 
 export function PegawaiView({
@@ -61,6 +65,7 @@ export function PegawaiView({
   operatorsList,
   activeCashier,
   storeProfile,
+  storeCode,
   isGoogleOwner,
   onSelectActiveCashier,
   onAddPegawai,
@@ -184,6 +189,8 @@ export function PegawaiView({
           role: opRole,
           aktif: opAktif,
           existingPasswordHash: existing.passwordHash,
+          existingAuthUid: existing.authUid,
+          existingInternalEmail: existing.internalEmail,
         });
         setMsg({
           type: 'success',
@@ -201,13 +208,13 @@ export function PegawaiView({
     }
   };
 
-  const handleRemoveOperator = async (username: string) => {
+  const handleRemoveOperator = async (op: Operator) => {
     setBusy(true);
     setMsg(null);
     try {
-      await onDeleteOperator(username);
-      if (selectedUsername === username) resetOperatorForm();
-      setMsg({ type: 'success', text: `Akun "${username}" dihapus.` });
+      await onDeleteOperator(op.username, op.authUid);
+      if (selectedUsername === op.username) resetOperatorForm();
+      setMsg({ type: 'success', text: `Akun "${op.username}" dihapus.` });
     } catch (err) {
       setMsg({
         type: 'error',
@@ -304,11 +311,34 @@ export function PegawaiView({
               </h2>
               <p className="text-xs text-slate-500">
                 {isGoogleOwner
-                  ? 'Anda masuk sebagai Pemilik (Google). Buat username & password dengan hak akses Admin atau Kasir.'
+                  ? 'Buat username & password (min. 6 karakter) agar Admin & Kasir bisa login langsung tanpa Google.'
                   : 'Kelola username, password, dan hak akses Admin atau Kasir.'}
               </p>
             </div>
           </div>
+
+          {storeCode && (
+            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs">
+              <span className="text-slate-500">Kode Toko:</span>
+              <span className="font-mono font-semibold text-slate-900">{storeCode}</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const link = `${window.location.origin}/?toko=${encodeURIComponent(storeCode)}`;
+                  try {
+                    await navigator.clipboard.writeText(link);
+                    setMsg({ type: 'success', text: `Link login langsung disalin: ${link}` });
+                  } catch {
+                    setMsg({ type: 'success', text: `Gunakan Kode Toko "${storeCode}" atau buka ${link}` });
+                  }
+                }}
+                className="inline-flex items-center gap-1 text-teal-700 hover:text-teal-800 font-semibold ml-1 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Salin Link Login
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
@@ -351,7 +381,7 @@ export function PegawaiView({
                 type={showOpPassword ? 'text' : 'password'}
                 value={opPassword}
                 onChange={(e) => setOpPassword(e.target.value)}
-                placeholder={selectedUsername ? 'Kosongkan jika tetap' : 'Min. 4 karakter'}
+                placeholder={selectedUsername ? 'Kosongkan jika tetap' : 'Min. 6 karakter'}
                 className="w-full h-9 pl-3 pr-9 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-teal-700"
               />
               <button
@@ -476,11 +506,16 @@ export function PegawaiView({
                       <span className={op.aktif ? 'text-emerald-700 font-medium' : 'text-red-600 font-medium'}>
                         {op.aktif ? 'Aktif' : 'Nonaktif'}
                       </span>
+                      {!op.authUid && (
+                        <span className="ml-1.5 text-[11px] text-amber-700">
+                          (Isi ulang password agar bisa login tanpa Google)
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
-                        onClick={() => handleRemoveOperator(op.username)}
+                        onClick={() => handleRemoveOperator(op)}
                         className="p-1.5 text-slate-400 hover:text-red-600 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
                         aria-label={`Hapus akun ${op.username}`}
                       >

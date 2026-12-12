@@ -13,9 +13,12 @@ export const MAX_JABATAN_LEN = 60;
 export const MAX_STORE_NAME_LEN = 120;
 export const MAX_STORE_ADDRESS_LEN = 200;
 export const OPERATOR_USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
+export const STORE_CODE_PATTERN = /^[a-z0-9_-]+$/;
+export const MIN_STORE_CODE_LEN = 3;
+export const MAX_STORE_CODE_LEN = 40;
 export const MIN_USERNAME_LEN = 3;
 export const MAX_USERNAME_LEN = 40;
-export const MIN_PASSWORD_LEN = 4;
+export const MIN_PASSWORD_LEN = 6;
 export const MAX_PASSWORD_LEN = 100;
 
 export function sanitizeId(raw: string): string {
@@ -24,6 +27,16 @@ export function sanitizeId(raw: string): string {
 
 export function sanitizeUsername(raw: string): string {
   return raw.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+}
+
+export function sanitizeStoreCode(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '');
+}
+
+export function buildOperatorInternalEmail(username: string, storeCode: string): string {
+  const cleanUser = sanitizeUsername(username);
+  const cleanCode = sanitizeStoreCode(storeCode);
+  return `${cleanUser}.${cleanCode}@operator.kasirku.local`;
 }
 
 export function validateBarangInput(input: {

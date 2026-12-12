@@ -1,13 +1,57 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApp, getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  inMemoryPersistence,
+  setPersistence,
+  signOut,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export async function createOperatorAuthAccount(
+  internalEmail: string,
+  password: string
+): Promise<string> {
+  const secondaryName = 'operator-auth-helper';
+  const secondaryApp =
+    getApps().find((a) => a.name === secondaryName) ||
+    initializeApp(firebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+  await setPersistence(secondaryAuth, inMemoryPersistence);
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, internalEmail, password);
+    const uid = cred.user.uid;
+    await signOut(secondaryAuth);
+    return uid;
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'Provider Email/Password belum diaktifkan. Aktifkan di Firebase Console → Authentication → Sign-in method → Email/Password.'
+      );
+    }
+    if (code === 'auth/email-already-in-use') {
+      throw new Error(
+        'Username ini sudah terdaftar pada login langsung. Gunakan username lain atau hapus akun lama terlebih dahulu.'
+      );
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('Password minimal 6 karakter.');
+    }
+    throw err;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

@@ -16,6 +16,13 @@
           "maxLength": 200,
           "description": "Address or contact line printed on receipts."
         },
+        "store_code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_-]+$",
+          "description": "Short store code used by operators to sign in without Google."
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -399,7 +406,19 @@
           "type": "string",
           "minLength": 32,
           "maxLength": 256,
-          "description": "Server-generated scrypt password hash."
+          "description": "Hashed operator password."
+        },
+        "authUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID linked to this operator for direct password login."
+        },
+        "internalEmail": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Synthetic internal Firebase Auth email for operator login."
         },
         "aktif": {
           "type": "boolean",
@@ -424,9 +443,105 @@
         }
       },
       "required": ["username", "nama", "role", "passwordHash", "aktif", "ownerId", "createdAt", "updatedAt"]
+    },
+    "OperatorUid": {
+      "title": "OperatorUid",
+      "description": "Firebase Auth UID membership and role mapping for an operator.",
+      "type": "object",
+      "properties": {
+        "opUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the operator."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.-]+$",
+          "description": "Operator username."
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the operator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "kasir"],
+          "description": "Operator access role."
+        },
+        "aktif": {
+          "type": "boolean",
+          "description": "Whether this operator is active."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["opUid", "username", "nama", "role", "aktif", "ownerId", "createdAt", "updatedAt"]
+    },
+    "StoreDirectory": {
+      "title": "StoreDirectory",
+      "description": "Maps a store code to its store ownerId for direct operator login.",
+      "type": "object",
+      "properties": {
+        "store_code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_-]+$",
+          "description": "Unique lowercase store code."
+        },
+        "store_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Store display name."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["store_code", "store_name", "ownerId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/storeDirectory/{storeCode}": {
+      "schema": { "$ref": "#/entities/StoreDirectory" },
+      "description": "Lookup document mapping a store code to ownerId after Firebase Auth sign-in."
+    },
     "/stores/{userId}": {
       "schema": { "$ref": "#/entities/StoreProfile" },
       "description": "Store profile document owned by userId."
@@ -454,6 +569,10 @@
     "/stores/{userId}/operators/{operatorId}": {
       "schema": { "$ref": "#/entities/Operator" },
       "description": "Username/password operator login accounts for the store."
+    },
+    "/stores/{userId}/operatorUids/{opUid}": {
+      "schema": { "$ref": "#/entities/OperatorUid" },
+      "description": "Active Firebase Auth UID role mappings for store operators."
     }
   }
 }

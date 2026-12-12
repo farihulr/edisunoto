@@ -3,6 +3,7 @@ export type ActiveTab = 'kasir' | 'barang' | 'histori' | 'pelanggan' | 'pegawai'
 export interface StoreProfile {
   store_name: string;
   store_address: string;
+  store_code?: string;
   ownerId: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -92,7 +93,28 @@ export interface Operator {
   nama: string;
   role: OperatorRole;
   passwordHash: string;
+  authUid?: string;
+  internalEmail?: string;
   aktif: boolean;
+  ownerId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface OperatorUidRecord {
+  opUid: string;
+  username: string;
+  nama: string;
+  role: OperatorRole;
+  aktif: boolean;
+  ownerId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface StoreDirectoryEntry {
+  store_code: string;
+  store_name: string;
   ownerId: string;
   createdAt?: unknown;
   updatedAt?: unknown;
