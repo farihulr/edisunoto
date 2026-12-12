@@ -1,0 +1,6 @@
+{
+  "name": "KasirKu POS",
+  "description": "Aplikasi kasir full-screen dan manajemen inventori barang berbasis Firebase Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

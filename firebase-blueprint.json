@@ -1,0 +1,459 @@
+{
+  "entities": {
+    "StoreProfile": {
+      "title": "StoreProfile",
+      "description": "Store profile and receipt header settings owned by a cashier/merchant account.",
+      "type": "object",
+      "properties": {
+        "store_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the store printed on receipts."
+        },
+        "store_address": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Address or contact line printed on receipts."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["store_name", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Barang": {
+      "title": "Barang",
+      "description": "Inventory item matching the MySQL Barang table schema.",
+      "type": "object",
+      "properties": {
+        "id_barang": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary key barcode or item code."
+        },
+        "nama_barang": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "description": "Item name."
+        },
+        "harga_beli": {
+          "type": "number",
+          "description": "Cost / purchase price."
+        },
+        "satuan": {
+          "type": "string",
+          "maxLength": 50,
+          "description": "Unit of measure (e.g., Pcs, Dus, Kg)."
+        },
+        "harga_diskon": {
+          "type": "number",
+          "description": "Wholesale / Harga Kulak price."
+        },
+        "harga_jual": {
+          "type": "number",
+          "description": "Retail / Harga Ecer selling price."
+        },
+        "harga_lain": {
+          "type": "number",
+          "description": "Carton / Harga Karton selling price."
+        },
+        "id_kategori": {
+          "type": "integer",
+          "description": "Numeric category identifier."
+        },
+        "persediaan": {
+          "type": "integer",
+          "description": "Current stock quantity."
+        },
+        "balance": {
+          "type": "integer",
+          "description": "Stock balance value."
+        },
+        "mindiskon": {
+          "type": "integer",
+          "description": "Minimum quantity for Harga Kulak tier."
+        },
+        "mindiskon2": {
+          "type": "integer",
+          "description": "Minimum quantity for Harga Karton tier."
+        },
+        "poin": {
+          "type": "number",
+          "description": "Reward points earned per item unit."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id_barang",
+        "nama_barang",
+        "harga_beli",
+        "harga_diskon",
+        "harga_jual",
+        "harga_lain",
+        "id_kategori",
+        "persediaan",
+        "balance",
+        "mindiskon",
+        "mindiskon2",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaksi": {
+      "title": "Transaksi",
+      "description": "Completed POS sales transaction header.",
+      "type": "object",
+      "properties": {
+        "id_transaksi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique receipt/transaction ID."
+        },
+        "total": {
+          "type": "number",
+          "description": "Grand total amount in Rupiah."
+        },
+        "bayar": {
+          "type": "number",
+          "description": "Amount tendered by customer."
+        },
+        "kembali": {
+          "type": "number",
+          "description": "Change returned to customer."
+        },
+        "total_poin": {
+          "type": "number",
+          "description": "Total loyalty points earned in this transaction."
+        },
+        "jumlah_item": {
+          "type": "integer",
+          "description": "Total unit quantity sold."
+        },
+        "kasir_nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Cashier name handling the sale."
+        },
+        "pelanggan_id": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional customer ID linked to transaction."
+        },
+        "pelanggan_nama": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional customer name linked to transaction."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "voided"],
+          "description": "Transaction lifecycle status."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "id_transaksi",
+        "total",
+        "bayar",
+        "kembali",
+        "total_poin",
+        "jumlah_item",
+        "kasir_nama",
+        "status",
+        "ownerId",
+        "createdAt"
+      ]
+    },
+    "TransaksiItem": {
+      "title": "TransaksiItem",
+      "description": "Line item inside a completed POS transaction subcollection.",
+      "type": "object",
+      "properties": {
+        "id_barang": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Barcode of sold item."
+        },
+        "nama_barang": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "description": "Snapshot name of sold item."
+        },
+        "qty": {
+          "type": "integer",
+          "description": "Quantity sold."
+        },
+        "harga_satuan": {
+          "type": "number",
+          "description": "Unit price applied."
+        },
+        "tier_harga": {
+          "type": "string",
+          "enum": ["ecer", "kulak", "karton"],
+          "description": "Price tier applied based on quantity."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Line item subtotal."
+        },
+        "poin": {
+          "type": "number",
+          "description": "Points earned per unit."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "id_barang",
+        "nama_barang",
+        "qty",
+        "harga_satuan",
+        "tier_harga",
+        "subtotal",
+        "poin",
+        "ownerId",
+        "createdAt"
+      ]
+    },
+    "Pelanggan": {
+      "title": "Pelanggan",
+      "description": "Store customer/member record for loyalty points.",
+      "type": "object",
+      "properties": {
+        "id_pelanggan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Customer ID."
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Customer full name."
+        },
+        "no_hp": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Customer phone number."
+        },
+        "poin": {
+          "type": "number",
+          "description": "Accumulated loyalty points."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["id_pelanggan", "nama", "poin", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Pegawai": {
+      "title": "Pegawai",
+      "description": "Store cashier / staff profile.",
+      "type": "object",
+      "properties": {
+        "id_pegawai": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Staff ID."
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Staff name."
+        },
+        "jabatan": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Staff role title."
+        },
+        "aktif": {
+          "type": "boolean",
+          "description": "Whether staff member is active."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["id_pegawai", "nama", "jabatan", "aktif", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Operator": {
+      "title": "Operator",
+      "description": "POS login account with username, hashed password, and admin/kasir role.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_.-]+$",
+          "description": "Unique login username within the store."
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the operator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "kasir"],
+          "description": "Access level role."
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 256,
+          "description": "Server-generated scrypt password hash."
+        },
+        "aktif": {
+          "type": "boolean",
+          "description": "Whether this login account is active."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated store owner UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["username", "nama", "role", "passwordHash", "aktif", "ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/stores/{userId}": {
+      "schema": { "$ref": "#/entities/StoreProfile" },
+      "description": "Store profile document owned by userId."
+    },
+    "/stores/{userId}/barang/{barangId}": {
+      "schema": { "$ref": "#/entities/Barang" },
+      "description": "Inventory items for the store."
+    },
+    "/stores/{userId}/transaksi/{transaksiId}": {
+      "schema": { "$ref": "#/entities/Transaksi" },
+      "description": "POS transactions for the store."
+    },
+    "/stores/{userId}/transaksi/{transaksiId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/TransaksiItem" },
+      "description": "Line items belonging to a specific POS transaction."
+    },
+    "/stores/{userId}/pelanggan/{pelangganId}": {
+      "schema": { "$ref": "#/entities/Pelanggan" },
+      "description": "Customer loyalty profiles for the store."
+    },
+    "/stores/{userId}/pegawai/{pegawaiId}": {
+      "schema": { "$ref": "#/entities/Pegawai" },
+      "description": "Cashier and staff profiles for the store."
+    },
+    "/stores/{userId}/operators/{operatorId}": {
+      "schema": { "$ref": "#/entities/Operator" },
+      "description": "Username/password operator login accounts for the store."
+    }
+  }
+}

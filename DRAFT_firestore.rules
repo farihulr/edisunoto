@@ -1,0 +1,316 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBarangId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 50 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isNonNegInt(val) {
+      return val is int && val >= 0;
+    }
+
+    // Entity Validation Blueprints (Pillar 2)
+    function isValidStoreProfile(data, userId) {
+      return data.keys().hasAll(['store_name', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['store_name', 'store_address', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.store_name is string && data.store_name.size() >= 1 && data.store_name.size() <= 120
+        && (!('store_address' in data) || (data.store_address is string && data.store_address.size() <= 200))
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBarang(data, userId, barangId) {
+      return data.keys().hasAll([
+          'id_barang', 'nama_barang', 'harga_beli', 'harga_diskon',
+          'harga_jual', 'harga_lain', 'id_kategori', 'persediaan',
+          'balance', 'mindiskon', 'mindiskon2', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id_barang', 'nama_barang', 'harga_beli', 'satuan', 'harga_diskon',
+          'harga_jual', 'harga_lain', 'id_kategori', 'persediaan',
+          'balance', 'mindiskon', 'mindiskon2', 'poin', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidBarangId(data.id_barang) && data.id_barang == barangId
+        && data.nama_barang is string && data.nama_barang.size() >= 1 && data.nama_barang.size() <= 150
+        && isNonNegNumber(data.harga_beli)
+        && (!('satuan' in data) || (data.satuan is string && data.satuan.size() <= 50))
+        && isNonNegNumber(data.harga_diskon)
+        && isNonNegNumber(data.harga_jual)
+        && isNonNegNumber(data.harga_lain)
+        && isNonNegInt(data.id_kategori)
+        && isNonNegInt(data.persediaan)
+        && data.balance is int
+        && isNonNegInt(data.mindiskon)
+        && isNonNegInt(data.mindiskon2)
+        && (!('poin' in data) || isNonNegNumber(data.poin))
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaksi(data, userId, transaksiId) {
+      return data.keys().hasAll([
+          'id_transaksi', 'total', 'bayar', 'kembali', 'total_poin',
+          'jumlah_item', 'kasir_nama', 'status', 'ownerId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id_transaksi', 'total', 'bayar', 'kembali', 'total_poin',
+          'jumlah_item', 'kasir_nama', 'pelanggan_id', 'pelanggan_nama',
+          'status', 'ownerId', 'createdAt'
+        ])
+        && isValidShortId(data.id_transaksi) && data.id_transaksi == transaksiId
+        && isNonNegNumber(data.total)
+        && isNonNegNumber(data.bayar)
+        && isNonNegNumber(data.kembali)
+        && isNonNegNumber(data.total_poin)
+        && isNonNegInt(data.jumlah_item) && data.jumlah_item >= 1
+        && data.kasir_nama is string && data.kasir_nama.size() >= 1 && data.kasir_nama.size() <= 100
+        && (!('pelanggan_id' in data) || (data.pelanggan_id is string && data.pelanggan_id.size() <= 64))
+        && (!('pelanggan_nama' in data) || (data.pelanggan_nama is string && data.pelanggan_nama.size() <= 120))
+        && data.status in ['completed', 'voided']
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTransaksiItem(data, userId) {
+      return data.keys().hasAll([
+          'id_barang', 'nama_barang', 'qty', 'harga_satuan',
+          'tier_harga', 'subtotal', 'poin', 'ownerId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id_barang', 'nama_barang', 'qty', 'harga_satuan',
+          'tier_harga', 'subtotal', 'poin', 'ownerId', 'createdAt'
+        ])
+        && isValidBarangId(data.id_barang)
+        && data.nama_barang is string && data.nama_barang.size() >= 1 && data.nama_barang.size() <= 150
+        && isNonNegInt(data.qty) && data.qty >= 1
+        && isNonNegNumber(data.harga_satuan)
+        && data.tier_harga in ['ecer', 'kulak', 'karton']
+        && isNonNegNumber(data.subtotal)
+        && isNonNegNumber(data.poin)
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPelanggan(data, userId, pelangganId) {
+      return data.keys().hasAll(['id_pelanggan', 'nama', 'poin', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id_pelanggan', 'nama', 'no_hp', 'poin', 'ownerId', 'createdAt', 'updatedAt'])
+        && isValidBarangId(data.id_pelanggan) && data.id_pelanggan == pelangganId
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 120
+        && (!('no_hp' in data) || (data.no_hp is string && data.no_hp.size() <= 30))
+        && isNonNegNumber(data.poin)
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPegawai(data, userId, pegawaiId) {
+      return data.keys().hasAll(['id_pegawai', 'nama', 'jabatan', 'aktif', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id_pegawai', 'nama', 'jabatan', 'aktif', 'ownerId', 'createdAt', 'updatedAt'])
+        && isValidBarangId(data.id_pegawai) && data.id_pegawai == pegawaiId
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100
+        && data.jabatan is string && data.jabatan.size() >= 1 && data.jabatan.size() <= 60
+        && data.aktif is bool
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOperatorId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 40 && id.matches('^[a-zA-Z0-9_.\\-]+$');
+    }
+
+    function isValidOperator(data, userId, operatorId) {
+      return data.keys().hasAll(['username', 'nama', 'role', 'passwordHash', 'aktif', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['username', 'nama', 'role', 'passwordHash', 'aktif', 'ownerId', 'createdAt', 'updatedAt'])
+        && isValidOperatorId(data.username) && data.username == operatorId
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100
+        && data.role in ['admin', 'kasir']
+        && data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 256
+        && data.aktif is bool
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /stores/{userId} {
+      allow get: if isVerifiedOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidStoreProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidStoreProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['store_name', 'store_address', 'updatedAt']);
+      allow delete: if false;
+
+      match /barang/{barangId} {
+        allow get: if isVerifiedOwner(userId) && isValidBarangId(barangId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidBarangId(barangId)
+          && isValidBarang(incoming(), userId, barangId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidBarangId(barangId)
+          && isValidBarang(incoming(), userId, barangId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id_barang == existing().id_barang
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Full Item Edit
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'nama_barang', 'harga_beli', 'satuan', 'harga_diskon',
+              'harga_jual', 'harga_lain', 'id_kategori', 'persediaan',
+              'balance', 'mindiskon', 'mindiskon2', 'poin', 'updatedAt'
+            ]) ||
+            // Action: Quick Poin Update
+            incoming().diff(existing()).affectedKeys().hasOnly(['poin', 'updatedAt']) ||
+            // Action: POS Stock Deduction
+            incoming().diff(existing()).affectedKeys().hasOnly(['persediaan', 'balance', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidBarangId(barangId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /transaksi/{transaksiId} {
+        allow get: if isVerifiedOwner(userId) && isValidShortId(transaksiId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidShortId(transaksiId)
+          && isValidTransaksi(incoming(), userId, transaksiId)
+          && incoming().status == 'completed'
+          && incoming().createdAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidShortId(transaksiId)
+          && isValidTransaksi(incoming(), userId, transaksiId)
+          && existing().status == 'completed'
+          && incoming().status == 'voided'
+          && incoming().ownerId == existing().ownerId
+          && incoming().id_transaksi == existing().id_transaksi
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+        allow delete: if false;
+
+        match /items/{itemId} {
+          allow get: if isVerifiedOwner(userId) && isValidShortId(transaksiId) && isValidShortId(itemId) && (resource == null || existing().ownerId == request.auth.uid);
+          allow list: if isVerifiedOwner(userId) && isValidShortId(transaksiId) && existing().ownerId == request.auth.uid;
+          allow create: if isVerifiedOwner(userId)
+            && isValidShortId(transaksiId)
+            && isValidShortId(itemId)
+            && isValidTransaksiItem(incoming(), userId)
+            && incoming().createdAt == request.time
+            && existsAfter(/databases/$(database)/documents/stores/$(userId)/transaksi/$(transaksiId));
+          allow update: if false;
+          allow delete: if false;
+        }
+      }
+
+      match /pelanggan/{pelangganId} {
+        allow get: if isVerifiedOwner(userId) && isValidBarangId(pelangganId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidBarangId(pelangganId)
+          && isValidPelanggan(incoming(), userId, pelangganId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidBarangId(pelangganId)
+          && isValidPelanggan(incoming(), userId, pelangganId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id_pelanggan == existing().id_pelanggan
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit Customer
+            incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'no_hp', 'poin', 'updatedAt']) ||
+            // Action: Add Loyalty Points at Checkout
+            incoming().diff(existing()).affectedKeys().hasOnly(['poin', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidBarangId(pelangganId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /pegawai/{pegawaiId} {
+        allow get: if isVerifiedOwner(userId) && isValidBarangId(pegawaiId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidBarangId(pegawaiId)
+          && isValidPegawai(incoming(), userId, pegawaiId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidBarangId(pegawaiId)
+          && isValidPegawai(incoming(), userId, pegawaiId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id_pegawai == existing().id_pegawai
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'jabatan', 'aktif', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidBarangId(pegawaiId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /operators/{operatorId} {
+        allow get: if isVerifiedOwner(userId) && isValidOperatorId(operatorId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidOperatorId(operatorId)
+          && isValidOperator(incoming(), userId, operatorId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidOperatorId(operatorId)
+          && isValidOperator(incoming(), userId, operatorId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().username == existing().username
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'role', 'passwordHash', 'aktif', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidOperatorId(operatorId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
